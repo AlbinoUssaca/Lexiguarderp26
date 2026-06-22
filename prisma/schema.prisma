@@ -1,0 +1,327 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Plan: FREE | PREMIUM
+// SubscriptionStatus: ACTIVE | INACTIVE | PAST_DUE | CANCELED | TRIALING
+model User {
+  id                   String   @id @default(cuid())
+  name                 String?
+  email                String   @unique
+  emailVerified        DateTime?
+  image                String?
+  password             String?
+  plan                 String   @default("FREE")
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  stripePriceId        String?
+  subscriptionStatus   String   @default("INACTIVE")
+  subscriptionEnd      DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  memberships CompanyMember[]
+  sessions    Session[]
+  oauthAccounts OAuthAccount[]
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model OAuthAccount {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+// CompanyRole: OWNER | ADMIN | USER | VIEWER
+model Company {
+  id         String   @id @default(cuid())
+  name       String
+  taxId      String?
+  country    String   @default("MZ")
+  currency   String   @default("MZN")
+  logo       String?
+  address    String?
+  phone      String?
+  email      String?
+  website    String?
+  fiscalYear Int      @default(12)
+  industry   String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  members            CompanyMember[]
+  chartAccounts      ChartAccount[]
+  journalEntries     JournalEntry[]
+  fiscalDeclarations FiscalDeclaration[]
+  bankAccounts       BankAccount[]
+  employees          Employee[]
+  budgets            Budget[]
+  auditLogs          AuditLog[]
+}
+
+model CompanyMember {
+  id        String   @id @default(cuid())
+  userId    String
+  companyId String
+  role      String   @default("USER")
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+}
+
+// AccountNature: DEBIT | CREDIT
+// AccountType: ASSET | LIABILITY | EQUITY | REVENUE | EXPENSE
+model ChartAccount {
+  id           String   @id @default(cuid())
+  companyId    String
+  code         String
+  name         String
+  nature       String   @default("DEBIT")
+  type         String   @default("ASSET")
+  parentId     String?
+  level        Int      @default(1)
+  description  String?
+  isActive     Boolean  @default(true)
+  allowEntries Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parent       ChartAccount?  @relation("AccountHierarchy", fields: [parentId], references: [id])
+  children     ChartAccount[] @relation("AccountHierarchy")
+  journalLines JournalLine[]
+
+  @@unique([companyId, code])
+}
+
+// JournalType: GENERAL | OPENING | CLOSING | ADJUSTMENT | REVERSAL
+// EntryStatus: DRAFT | POSTED | CANCELLED
+model JournalEntry {
+  id          String   @id @default(cuid())
+  companyId   String
+  number      Int
+  date        DateTime
+  description String
+  reference   String?
+  type        String   @default("GENERAL")
+  status      String   @default("DRAFT")
+  totalDebit  Float    @default(0)
+  totalCredit Float    @default(0)
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lines   JournalLine[]
+
+  @@unique([companyId, number])
+}
+
+model JournalLine {
+  id             String  @id @default(cuid())
+  journalEntryId String
+  accountId      String
+  description    String?
+  debit          Float   @default(0)
+  credit         Float   @default(0)
+  costCenter     String?
+  currency       String  @default("MZN")
+  exchangeRate   Float   @default(1)
+
+  journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account      ChartAccount @relation(fields: [accountId], references: [id])
+}
+
+// FiscalType: VAT | INCOME_TAX | SOCIAL_SECURITY | WITHHOLDING_TAX
+// DeclarationStatus: DRAFT | READY | SUBMITTED | ACCEPTED | REJECTED
+model FiscalDeclaration {
+  id          String    @id @default(cuid())
+  companyId   String
+  type        String    @default("VAT")
+  period      String
+  year        Int
+  month       Int?
+  status      String    @default("DRAFT")
+  data        String    @default("{}")
+  dueDate     DateTime?
+  submittedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+// TransactionType: DEBIT | CREDIT
+model BankAccount {
+  id            String   @id @default(cuid())
+  companyId     String
+  name          String
+  bankName      String
+  accountNumber String?
+  iban          String?
+  currency      String   @default("MZN")
+  balance       Float    @default(0)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  transactions BankTransaction[]
+}
+
+model BankTransaction {
+  id            String   @id @default(cuid())
+  bankAccountId String
+  date          DateTime
+  description   String
+  amount        Float
+  type          String   @default("DEBIT")
+  reference     String?
+  reconciled    Boolean  @default(false)
+  reconciledAt  DateTime?
+  journalLineId String?
+  createdAt     DateTime @default(now())
+
+  bankAccount BankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+}
+
+// PayslipStatus: DRAFT | APPROVED | PAID
+model Employee {
+  id              String    @id @default(cuid())
+  companyId       String
+  name            String
+  email           String?
+  phone           String?
+  position        String?
+  department      String?
+  salary          Float
+  currency        String    @default("MZN")
+  hireDate        DateTime
+  terminationDate DateTime?
+  taxId           String?
+  ssn             String?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  company  Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  payslips Payslip[]
+}
+
+model Payslip {
+  id              String   @id @default(cuid())
+  employeeId      String
+  period          String
+  year            Int
+  month           Int
+  grossSalary     Float
+  incomeTax       Float    @default(0)
+  socialSecurity  Float    @default(0)
+  otherDeductions Float    @default(0)
+  netSalary       Float
+  status          String   @default("DRAFT")
+  createdAt       DateTime @default(now())
+
+  employee Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+}
+
+model Budget {
+  id          String   @id @default(cuid())
+  companyId   String
+  name        String
+  year        Int
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lines   BudgetLine[]
+}
+
+model BudgetLine {
+  id          String @id @default(cuid())
+  budgetId    String
+  accountCode String
+  accountName String
+  jan         Float  @default(0)
+  feb         Float  @default(0)
+  mar         Float  @default(0)
+  apr         Float  @default(0)
+  may         Float  @default(0)
+  jun         Float  @default(0)
+  jul         Float  @default(0)
+  aug         Float  @default(0)
+  sep         Float  @default(0)
+  oct         Float  @default(0)
+  nov         Float  @default(0)
+  dec         Float  @default(0)
+
+  budget Budget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  companyId String
+  userId    String
+  action    String
+  entity    String
+  entityId  String
+  oldValues String?
+  newValues String?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+}
+
+model LegalDocument {
+  id          String    @id @default(cuid())
+  name        String
+  country     String
+  type        String
+  content     String
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  generatedAccounts GeneratedAccount[]
+}
+
+model GeneratedAccount {
+  id          String  @id @default(cuid())
+  documentId  String
+  code        String
+  name        String
+  nature      String  @default("DEBIT")
+  type        String  @default("ASSET")
+  parentCode  String?
+  description String?
+
+  document LegalDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
